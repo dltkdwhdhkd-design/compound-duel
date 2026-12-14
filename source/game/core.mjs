@@ -121,10 +121,19 @@ export function createGame(settings = {}, now = Date.now()) {
     settings: { rounds, seconds, sizes: [...sizes], packs: unique(packs), silent: !!silent },
     round: 1, phase: 'assembly', deadline: null, teams: sizes.map(n => createTeam(n, packs)),
     order: [], active: -1, pending: null, accepted: [], chain: false, chainSlot: -1,
-    log: [], winners: []
+    log: [], winners: [], eventId: 0, events: []
   }
   startAssembly(state, now)
   return state
+}
+
+// Small replay window for clients that poll across a phase boundary. Existing
+// rooms created before the feed was introduced start numbering on first use.
+function emit(s, type, team, data) {
+  const events = s.events ??= []
+  s.eventId = (s.eventId ?? 0) + 1
+  events.push({id: s.eventId, type, round: s.round, team, ...data})
+  if (events.length > 24) events.shift()
 }
 
 // Only one hand is ever sent. Keep counts, never deck order or teammates' cards.
@@ -135,7 +144,8 @@ export function view(s, ti, si) {
     hands: t.hands.map((h, j) => ti === i && si === j ? h : hidden(h))
   }))
   const corrections = s.phase === 'end' ? s.corrections?.filter(x => ti < 0 || ti === x.team) : undefined
-  return JSON.parse(JSON.stringify({ ...s, teams, corrections }))
+  const events = (s.events ?? []).filter(e => e.team === ti || (e.type !== 'place' && e.type !== 'discard'))
+  return JSON.parse(JSON.stringify({ ...s, teams, corrections, events, eventId: s.eventId ?? 0 }))
 }
 
 function enter(s, phase, now) {
@@ -268,7 +278,8 @@ function nextTeam(s, now) {
   beginReaction(s, now)
 }
 
-function play(s, t, si, a) {
+function play(s, ti, si, a) {
+  const t = s.teams[ti]
   // Legacy clients can finish a game without sending these optional guards.
   if (a.played != null) check(a.played === t.played[si], '이미 낸 카드예요. 손패를 다시 확인해 주세요.')
   checkSlot(t, a)
@@ -290,6 +301,7 @@ function play(s, t, si, a) {
   slot.locked = slot.atoms.length === MOLECULES[slot.mol].atoms.length
   t.slots[a.slot] = slot
   t.played[si]++
+  emit(s, 'place', ti, {seat: si, slot: a.slot, atom: card, mol: slot.mol, locked: slot.locked})
 }
 
 function declare(s, a, now) {
@@ -352,6 +364,7 @@ function correctDeclaration(s) {
 
 function fail(s, now) {
   const { reaction, coeff } = s.pending
+  emit(s, 'fail', s.active, {reaction})
   let solution = ''
   if (!correctEquation(s)) {
     noteCorrection(s, {reaction, coeff:[...coeff]})
@@ -373,6 +386,7 @@ function review(s, ti, a, now) {
     check(a.slot == null || (isIndex(a.slot, 5) && !!slot), '검산할 묶음을 골라 주세요.')
     const wrong = a.slot == null ? !correctEquation(s) : !validBundle(slot)
     const t = s.teams[ti]
+    emit(s, 'challenge', ti, {target: s.active, valid: wrong, delta: wrong ? 1 : t.stars ? -1 : 0})
     if (wrong) {
       t.stars++
       s.log.push(teamName(ti) + ' · 이의 인정! 별 +1')
@@ -425,6 +439,8 @@ function finishReview(s, now) {
   if (first) t.first.push(id)
   if (id === 'metal') t.metalUsed++
   t.stars += earned
+  const defending = target !== null && shieldSlots(s.teams[target], id).length > 0
+  emit(s, 'reaction', s.active, {reaction: id, earned, first, target, power: r.power, defending})
   s.log.push(teamName(s.active) + ' · ' + r.name + ' 성공! 별 +' + earned + (first ? ' (최초 성공 +1 포함)' : ''))
   makeProducts(s)
   s.accepted = []
@@ -436,7 +452,7 @@ function finishReview(s, now) {
   if (target === null) return nextTeam(s, now)
   const defender = s.teams[target]
   defender.hits++
-  if (!shieldSlots(defender, id).length) return defend(s, [], now)
+  if (!defending) return defend(s, [], now)
   enter(s, 'defense', now)
 }
 
@@ -450,6 +466,7 @@ function defend(s, indices, now) {
     [...indices].every(i => choices.includes(i)), '사용할 수 있는 방패를 다시 골라 주세요.')
   for (const i of indices) removeSlot(t, i)
   const who = teamName(s.active) + ' → ' + teamName(target)
+  const before = t.stars
   if (id === 'nitrogen') {
     if (!indices.length) t.nextSilent = true
     s.log.push(who + ' · ' + (indices.length ? '물로 악취 방어' : '악취! 다음 조립 때 대화 금지'))
@@ -459,6 +476,10 @@ function defend(s, indices, now) {
     const detail = id === 'metal' ? '섬광' : '화력 ' + power + ' · 방어 ' + indices.length
     s.log.push(who + ' · ' + detail + (loss ? ' · 별 −' + loss : ' · 별 손실 없음'))
   }
+  emit(s, 'impact', s.active, {
+    reaction: id, power, target, loss: before - t.stars, blocked: indices.length,
+    silenced: id === 'nitrogen' && !indices.length
+  })
   nextTeam(s, now)
 }
 
@@ -478,11 +499,12 @@ export function act(s, ti, si, a, now = Date.now()) {
     case 'assembly':
       check(!t.ready, '이미 조립을 마쳤어요.')
       if (a.type === 'play') {
-        play(s, t, si, a)
+        play(s, ti, si, a)
       } else if (a.type === 'discard') {
         checkSlot(t, a)
         check(isIndex(a.slot, 5) && t.slots[a.slot]?.locked, '완성된 묶음만 통째로 버릴 수 있어요.')
         removeSlot(t, a.slot)
+        emit(s, 'discard', ti, {slot: a.slot})
       } else if (a.type === 'ready') {
         check(job === 'captain', '대장만 모둠의 조립을 마칠 수 있어요.')
         t.ready = true

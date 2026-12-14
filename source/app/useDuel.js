@@ -83,6 +83,7 @@ export function useDuel(){
   const key=roomCode,mode=link.get('mode')
   const restoring=saved&&(mode==='join'?saved.team>=0:saved.team<0)&&globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.type==='reload'
   if(saved)remember(saved)
+  if(mode==='training'&&!key)return
   if(key&&/^\d{6}$/.test(key)&&key!==saved?.code)openMode('join')
   else if(!key&&['create','join'].includes(mode)&&!restoring)openMode(mode)
   else if(saved)call('sync',saved)

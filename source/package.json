@@ -16,6 +16,6 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test game/*.test.mjs app/pages.test.mjs"
+    "test": "node --test game/*.test.mjs app/*.test.mjs"
   }
 }

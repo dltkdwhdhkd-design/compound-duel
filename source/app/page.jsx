@@ -1,5 +1,5 @@
 "use client"
-import {useState,useRef,useEffect,useMemo} from 'react'
+import {useState,useEffect,useMemo} from 'react'
 import {BookOpen, ScrollText, CircleHelp, Volume2, VolumeX, Maximize, Minimize, Home, Pause, Play, Copy, X, Check, Users} from 'lucide-react'
 import {Hero,PixelIcon} from './Art'
 import {Modal,Guide,team,packs} from './Guide'
@@ -7,6 +7,9 @@ import {initial,useDuel} from './useDuel'
 import {qrcode} from '../vendor/qrcode.mjs'
 import {projectKey} from './pages.mjs'
 import Arena from './Arena'
+import {createSound} from './sound.mjs'
+import Training from './Training'
+import {Swords,ArrowRight} from 'lucide-react'
 
 function Setup({mode,api}){
  const solo=mode==='solo', [s,set]=useState(initial)
@@ -75,6 +78,7 @@ function Splash({api}){
  <p className="slogan">원자를 모아 분자를 만들고, <b>별</b>을 차지하라!</p>
  <div className="modes">{[['solo','혼자 연습','azure'],['create','방 만들기','goldBtn'],['enter','방 참가','mintBtn']].map(([k,label,c])=><button key={k} disabled={api.busy} onClick={()=>api.openMode(k==='enter'?'join':k)} className={'btn mode '+c}><PixelIcon kind={k}/>{label}</button>)}</div>
  {api.busy&&<div className="toast" role="status">교실 서버에 연결하고 있어요…</div>}
+ <button className="lessonLink" disabled={api.busy} onClick={api.startLesson}><Swords size={19}/> 작전 연습실 <span>공격 · 방어 · 검산</span><ArrowRight size={17}/></button>
  {api.recall&&<button className="reconnect" onClick={()=>api.call('sync',api.recall)}>방 {api.recall.code} 다시 연결</button>}
  </section>
 }
@@ -100,23 +104,36 @@ function Toolbar({api,sound,setSound}){
 }
 export default function Game(){
  const api=useDuel(),{modal,show,room:r}=api,g=r?.game
- const [sound,setSound]=useState(true),audio=useRef(null)
- function chime(notes){
-  if(!sound)return
-  try{
-   const ctx=audio.current??=new (window.AudioContext||window.webkitAudioContext)()
-   if(ctx.state==='suspended')ctx.resume()
-   notes.forEach((freq,i)=>{let o=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime+i*.082;o.frequency.value=freq;o.type='square';gain.gain.setValueAtTime(.027,t);gain.gain.exponentialRampToValueAtTime(.0001,t+.13);o.connect(gain);gain.connect(ctx.destination);o.start(t);o.stop(t+.14)})
-  }catch{}
+ const [sound,setSound]=useState(true),[training,learn]=useState(false)
+ const fx=useMemo(createSound,[])
+ const pref=()=>projectKey(location.pathname)+':volume'
+ useEffect(()=>{
+  let on=true
+  try{on=localStorage.getItem(pref())!=='0'}catch{}
+  setSound(on);fx.setEnabled(on)
+  const params=new URLSearchParams(location.search)
+  if(params.get('mode')==='training'&&!params.get('room'))learn(true)
+  return ()=>fx.dispose()
+ },[fx])
+ function volume(on){
+  fx.setEnabled(on);setSound(on)
+  if(on){fx.unlock();fx.play('success')}
+  try{localStorage.setItem(pref(),on?'1':'0')}catch{}
  }
- useEffect(()=>{try{setSound(localStorage.getItem(projectKey(location.pathname)+':volume')!=='0')}catch{}},[])
- useEffect(()=>{if(g)chime(g.phase==='end'?[523,659,784,1047,1319]:g.phase==='assembly'?[392,523,784]:g.phase==='defense'?[262,196]:[523,659])},[r?.stamp])
+ const controls={...api,fx,startLesson:()=>{
+  api.home(true)
+  try{history.replaceState(null,'',location.pathname+'?mode=training')}catch{}
+  learn(true);window.scrollTo(0,0)
+ }}
+ function exitLesson(){learn(false);api.home(true);window.scrollTo(0,0)}
  useEffect(()=>{function key(e){if(e.key==='Escape'&&modal)show('')};window.addEventListener('keydown',key);return ()=>window.removeEventListener('keydown',key)},[modal])
  const host=r?.team<0
- return <main className={(!r?'home':g?'match':'waiting')+(modal?' dialogOpen':'')} onClickCapture={e=>{if(e.target.closest('button'))chime([660])}}>
+ return <main className={(training?'training':!r?'home':g?'match':'waiting')+(modal?' dialogOpen':'')}
+  onPointerDownCapture={fx.unlock} onKeyDownCapture={fx.unlock}
+  onClickCapture={e=>{fx.unlock();if(e.target.closest('button:not(.tableCard):not([aria-label^="효과음"])'))fx.play('click')}}>
  <div className="lab" aria-hidden="true"/>
- <Toolbar api={api} sound={sound} setSound={v=>{setSound(v);try{localStorage.setItem(projectKey(location.pathname)+':volume',v?'1':'0')}catch{}}}/>
- {!r?<Splash api={api}/>:!g?<Lobby api={api}/>:<Arena api={api}/>}
+ <Toolbar api={controls} sound={sound} setSound={volume}/>
+ {training?<Training api={controls} exit={exitLesson}/>:!r?<Splash api={controls}/>:!g?<Lobby api={controls}/>:<Arena api={controls}/>}
  {r?.paused&&<div className="overlay pauseLayer"><div className="panel pauseCard"><Pause size={36}/><h2>일시 정지</h2>{r.solo||host?<div className="actions"><button className="btn" onClick={()=>show('exit')}>나가기</button><button className="btn goldBtn" onClick={api.pause}>계속하기</button></div>:<p>선생님이 다시 시작할 때까지 기다려 주세요.</p>}</div></div>}
  {['help','log','book'].includes(modal)&&<Guide type={modal} game={g} me={r?.team} close={()=>show('')}/>}
  {['solo','create'].includes(modal)&&<Setup mode={modal} api={api}/>}
