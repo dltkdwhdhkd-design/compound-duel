@@ -359,3 +359,32 @@ aside .repack .between{font-size:.87rem}
 @media(max-width:600px){.notice{font-size:.9rem;bottom:12px}.home .mode{font-size:1.18rem}.recipe .moving .dot{min-width:18px;height:19px;padding:0 2px;font-size:.75rem}.group b{font-size:.91rem}}
 @media(prefers-reduced-motion:reduce){.moving{transition:none}.notice{animation:none}}
 
+
+/* Group changes and explicit reaction targets */
+.person.between{gap:5px;flex-wrap:wrap}
+.personActions{display:flex;margin-left:auto;align-items:center;gap:4px}
+.personActions .micro{height:32px}
+.moveLink{color:var(--mint);background:#26325a;border:1px solid #455c8f;padding:4px 8px;border-radius:5px;font-size:.86rem;min-height:32px}
+.moveChoices{display:grid;gap:10px;grid-template-columns:1fr 1fr;margin-top:16px}
+.moveChoices .choice{display:grid;gap:5px;padding:13px 4px}
+.moveChoices b,.targets .choice b{color:var(--team,inherit)}
+.moveChoices span{font-size:.87rem;color:var(--soft)}
+.moveChoices button:enabled span{color:var(--mint)}
+.aim{background:#100e34;border-radius:8px;padding:13px}
+.aim .between{margin-bottom:10px;font-size:.94rem;flex-wrap:wrap}
+.targets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.targets .choice{min-width:0;display:grid;justify-items:center;align-content:center;gap:6px;min-height:68px;padding:8px 2px}
+.targets .chosen{background:#283e60;box-shadow:inset 0 -3px var(--mint)}
+.targets small{color:#e1e4ff;font-size:.81rem;display:flex;align-items:center;gap:4px;font-weight:400;min-height:18px}
+.targets small svg:nth-child(2){margin-left:5px;color:var(--mint)}
+.shieldPreview{display:flex;justify-content:center;align-items:center;text-align:center;flex-wrap:wrap;gap:4px 16px;background:#100e34;border-radius:7px;padding:10px;font-size:.95rem}
+.shieldPreview small{width:100%;color:var(--gold)}
+@media(max-width:600px){
+ .aim{padding:9px}.aim .between{font-size:.84rem}
+ .targets{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .targets .choice{min-height:54px;gap:3px;font-size:.91rem}
+ .person.between{font-size:.88rem}
+}
+.practiceReview>.between{margin-top:22px}
+.diffAtoms{display:flex;gap:9px;flex-wrap:wrap;margin:14px 0}
+.diffAtoms>span{flex:1 1 auto;display:grid;justify-items:center;gap:10px;background:#101036;border-radius:7px;padding:12px 10px;font-size:.95rem}

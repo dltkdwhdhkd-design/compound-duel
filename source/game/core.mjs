@@ -134,7 +134,8 @@ export function view(s, ti, si) {
     ...t, deck: hidden(t.deck), discard: hidden(t.discard),
     hands: t.hands.map((h, j) => ti === i && si === j ? h : hidden(h))
   }))
-  return JSON.parse(JSON.stringify({ ...s, teams }))
+  const corrections = s.phase === 'end' ? s.corrections?.filter(x => ti < 0 || ti === x.team) : undefined
+  return JSON.parse(JSON.stringify({ ...s, teams, corrections }))
 }
 
 function enter(s, phase, now) {
@@ -157,7 +158,15 @@ function startAssembly(s, now) {
   s.log.push(s.round + '라운드 조립 시작' + (s.round === 1 ? ' · 이번에는 공격 없이 별만 얻어요.' : ''))
 }
 
+// Concurrent teammates may add to the same bundle. Only invalidate pending
+// touches when a slot is emptied, not when a teammate adds another atom.
+function checkSlot(t, a) {
+  if (a.epoch != null) check(a.epoch === (t.slotEpochs?.[a.slot] ?? 0), '실험대가 바뀌었어요. 칸을 다시 확인해 주세요.')
+}
+
 function removeSlot(t, i) {
+  t.slotEpochs ??= Array(5).fill(0)
+  t.slotEpochs[i]++
   t.discard.push(...t.slots[i].atoms)
   t.slots[i] = null
 }
@@ -177,8 +186,8 @@ function endAssembly(s, now) {
   s.order = s.teams.map((_, ti) => ti).sort((a,b) =>
     s.teams[a].stars - s.teams[b].stars || (s.round % 2 ? a - b : b - a))
   s.active = s.order[0]
-  enter(s, 'reaction', now)
   s.log.push('반응 순서 · ' + s.order.map(teamName).join(' → '))
+  beginReaction(s, now)
 }
 
 function clearReaction(s) {
@@ -213,15 +222,41 @@ function endRefill(s, now) {
 
 // Invalid bundles stay in public view through that team's review window.
 // A failed declaration never consumes any valid reactants.
+function noteCorrection(s, facts) {
+  ;(s.corrections ??= []).push({round:s.round, team:s.active, ...facts})
+}
+
 function removeInvalid(s) {
   const t = s.teams[s.active]
   t.slots.forEach((slot, i) => {
     if (slot && !validBundle(slot)) {
+      noteCorrection(s, {mol:slot.mol, atoms:[...slot.atoms]})
       const seq = slot.atoms.join(' + ')
       s.log.push(teamName(s.active) + ' · ' + (i+1) + '번 칸 불발. ' + seq + ' 조합은 ' + MOLECULES[slot.mol].formula + ' 조합과 달라요.')
       removeSlot(t, i)
     }
   })
+}
+
+// During review, students can still question the coefficients or the atoms
+// in a bundle. Skip only if no declaration with positive coefficients exists.
+function canDeclare(s) {
+  const t = s.teams[s.active]
+  const labels = new Set(t.slots.filter(x => x?.locked).map(x => x.mol))
+  return Object.entries(REACTIONS).some(([id, r]) =>
+    enabled(s, r) && (id !== 'metal' || t.metalUsed < 2) &&
+    (!s.chain || r.inputs.includes('O2')) &&
+    r.inputs.every(mol => labels.has(mol)))
+}
+
+function beginReaction(s, now) {
+  if (!canDeclare(s)) {
+    const turn = s.chain ? '연속 반응' : '반응'
+    s.log.push(teamName(s.active) + ' · 필요한 재료가 없어 ' + turn + '을 건너뛰었어요.')
+    return nextTeam(s, now)
+  }
+  enter(s, 'reaction', now)
+  if (s.chain) s.log.push(teamName(s.active) + ' · 방금 만든 산소로 한 번 더 반응할 수 있어요.')
 }
 
 function nextTeam(s, now) {
@@ -230,10 +265,13 @@ function nextTeam(s, now) {
   const next = s.order[s.order.indexOf(s.active) + 1]
   if (next === undefined) return endRound(s, now)
   s.active = next
-  enter(s, 'reaction', now)
+  beginReaction(s, now)
 }
 
 function play(s, t, si, a) {
+  // Legacy clients can finish a game without sending these optional guards.
+  if (a.played != null) check(a.played === t.played[si], '이미 낸 카드예요. 손패를 다시 확인해 주세요.')
+  checkSlot(t, a)
   check(isIndex(a.hand, t.hands[si].length), '손패에서 원자 카드를 다시 골라 주세요.')
   check(isIndex(a.slot, t.slots.length), '실험대에서 칸을 골라 주세요.')
   const limit = t.hands.length === 3 ? 3 : 2
@@ -273,6 +311,9 @@ function declare(s, a, now) {
   const slots = []
   unique(r.inputs).forEach((mol, i) => {
     const candidates = t.slots.flatMap((slot, index) => slot?.locked && slot.mol === mol ? [index] : [])
+    // Prefer a valid copy regardless of where the team placed it. Keep a
+    // malformed copy selectable when a valid one is missing, for review.
+    candidates.sort((a, b) => Number(validBundle(t.slots[b])) - Number(validBundle(t.slots[a])))
     if (s.chain && mol === 'O2') {
       check(candidates.includes(s.chainSlot), '방금 생긴 산소가 필요해요.')
       candidates.unshift(...candidates.splice(candidates.indexOf(s.chainSlot), 1))
@@ -286,7 +327,22 @@ function declare(s, a, now) {
   s.log.push(teamName(s.active) + ' 선언 · ' + equation(id, a.coeff))
 }
 
-function correctEquation(s) {
+// Counts for the post-game exercise. Subscripts are part of each molecule,
+// coefficients multiply the number of whole groups, including repeated atoms.
+export function atomTotals(id, coeff) {
+  const r = REACTIONS[id]
+  let index = 0
+  return [r.inputs, r.outputs].map(side => {
+    const totals = {}
+    for (const mol of unique(side)) {
+      const copies = coeff[index++]
+      for (const atom of MOLECULES[mol].atoms) totals[atom] = (totals[atom] ?? 0) + copies
+    }
+    return totals
+  })
+}
+
+export function correctEquation(s) {
   return coefficients(s.pending.reaction).every((n, i) => n === s.pending.coeff[i])
 }
 
@@ -295,7 +351,16 @@ function correctDeclaration(s) {
 }
 
 function fail(s, now) {
-  const solution = !correctEquation(s) ? ' 알맞은 식은 ' + equation(s.pending.reaction) + '입니다.' : ''
+  const { reaction, coeff } = s.pending
+  let solution = ''
+  if (!correctEquation(s)) {
+    noteCorrection(s, {reaction, coeff:[...coeff]})
+    const expected = coefficients(reaction)
+    const balanced = expected.every((n, i) => n * coeff[0] === coeff[i] * expected[0])
+    solution = balanced
+      ? ' 원자 수는 맞지만 이 게임에서는 가장 작은 정수비로 써야 해요. ' + equation(reaction)
+      : ' 알맞은 식은 ' + equation(reaction) + '입니다.'
+  }
   s.log.push(teamName(s.active) + ' · 반응 무효.' + solution)
   nextTeam(s, now)
 }
@@ -306,7 +371,7 @@ function review(s, ti, a, now) {
   if (a.type === 'challenge') {
     const slot = s.teams[s.active].slots[a.slot]
     check(a.slot == null || (isIndex(a.slot, 5) && !!slot), '검산할 묶음을 골라 주세요.')
-    const wrong = a.slot == null ? !correctDeclaration(s) : !validBundle(slot)
+    const wrong = a.slot == null ? !correctEquation(s) : !validBundle(slot)
     const t = s.teams[ti]
     if (wrong) {
       t.stars++
@@ -366,9 +431,7 @@ function finishReview(s, now) {
   if (id === 'lab') {
     s.pending = null
     s.chain = true
-    enter(s, 'reaction', now)
-    s.log.push(teamName(s.active) + ' · 방금 만든 산소로 한 번 더 반응할 수 있어요.')
-    return
+    return beginReaction(s, now)
   }
   if (target === null) return nextTeam(s, now)
   const defender = s.teams[target]
@@ -417,6 +480,7 @@ export function act(s, ti, si, a, now = Date.now()) {
       if (a.type === 'play') {
         play(s, t, si, a)
       } else if (a.type === 'discard') {
+        checkSlot(t, a)
         check(isIndex(a.slot, 5) && t.slots[a.slot]?.locked, '완성된 묶음만 통째로 버릴 수 있어요.')
         removeSlot(t, a.slot)
       } else if (a.type === 'ready') {

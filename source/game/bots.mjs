@@ -1,7 +1,7 @@
 // Bots know only their own team's card counts and the publicly visible benches.
 // Every move, including a deliberate student mistake, goes through the same
 // permission, timing, card and scoring checks as a human move.
-import {act, role, MOLECULES, REACTIONS, coefficients, validBundle, shieldSlots} from './core.mjs';
+import {act, role, MOLECULES, REACTIONS, coefficients, correctEquation, validBundle, shieldSlots} from './core.mjs';
 
 const pick = list => list[Math.floor(Math.random()*list.length)];
 const sum = xs => xs.reduce((n,v)=>n+v,0);
@@ -175,12 +175,11 @@ function react(s,i,now) {
 }
 
 function review(s,i,now) {
-  const team=s.teams[s.active], p=s.pending;
+  const team=s.teams[s.active];
   const wrong=team.slots.findIndex(x=>x?.locked && !validBundle(x));
-  const unbalanced=coefficients(p.reaction).some((c,k)=>p.coeff[k]!==c);
   const notices=Math.random()<0.12;
   let a={type:'accept'};
-  if(notices && unbalanced) a={type:'challenge'};
+  if(notices && !correctEquation(s)) a={type:'challenge'};
   else if(notices && wrong>=0) a={type:'challenge',slot:wrong};
   act(s,i,seatFor(s,i,'watch'),a,now);
 }
@@ -188,7 +187,12 @@ function review(s,i,now) {
 function defend(s,i,now) {
   const t=s.teams[i],id=s.pending.reaction;
   const guards=shieldSlots(t,id).sort((a,b)=>Number(t.slots[a].mol==='H2O')-Number(t.slots[b].mol==='H2O'));
-  const n=id==='nitrogen' ? Number(s.round<s.settings.rounds) : t.stars?REACTIONS[id].power:0;
+  const power=REACTIONS[id].power;
+  // Spending every shield can still leave the score at zero. In that case
+  // keep them for the next attack, just as we keep water if silence is moot.
+  const n=id==='nitrogen'
+    ? Number(s.round<s.settings.rounds && !s.settings.silent && !t.nextSilent)
+    : Math.min(t.stars, power) > Math.max(0, power-guards.length) ? power : 0;
   act(s,i,seatFor(s,i,'defense'),{type:'defend',slots:guards.slice(0,n)},now);
 }
 

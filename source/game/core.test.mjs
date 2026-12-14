@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { act, coefficients, createGame, MOLECULES, REACTIONS, role, shieldSlots, tick, validBundle, view } from './core.mjs'
+import { act, atomTotals, coefficients, createGame, MOLECULES, REACTIONS, role, shieldSlots, tick, validBundle, view } from './core.mjs'
 
 const game = (settings = {}) => createGame(settings, 0)
 const all = ['lab','nitrogen','metal']
@@ -122,7 +122,6 @@ test('round 4 example as specified, including the 7 hand plays, 9 reacting atoms
   }
   assert.deepEqual(t.played, [1,2,2,2])
   ready(s)
-  pass(s)
   assert.equal(s.active, 1)
   declare(s, 'methane', 3)
   assert.equal(s.pending.slots.flatMap(i => t.slots[i].atoms).length, 9)
@@ -138,8 +137,6 @@ test('round 4 example as specified, including the 7 hand plays, 9 reacting atoms
   send(s, 3, { type: 'defend', slots: [0] })
   assert.equal(enemy.stars, 7)
   assert.equal(enemy.discard.length, 3)
-  pass(s)
-  pass(s)
   assert.equal(s.phase, 'refill')
   assert.equal(shieldSlots(t, 'carbon').length, 4)
   send(s, 1, { type: 'refill', hand: 0 }, 0)
@@ -154,6 +151,7 @@ test('avoid scoring malformed declarations even if nobody challenges, retain val
   const s = game()
   const t = s.teams[0]
   arrange(t, ['H2','H2','O2'])
+  arrange(s.teams[1], ['C','O2'])
   ready(s)
   const standard = { type: 'declare', reaction: 'hydrogen', coeff: [2,1,2] }
   for (const fields of [{target:1},{reaction:'toString'},{reaction:'lab'},{coeff:[3,1,2]},{coeff:[2,1,-1]},{coeff:[2,1,2,3]}]) {
@@ -177,6 +175,7 @@ test('wrong bundles lock on count, remain challengeable and are then discarded',
   const s = game()
   const t = s.teams[0]
   arrange(t, ['C'], ['OH'])
+  arrange(s.teams[1], ['C','O2'])
   for (let i = 0; i < 2; i++) send(s, 0, { type: 'play', hand: 0, slot: 1, mol: 'O2' }, 0)
   assert.ok(t.slots[1].locked && !validBundle(t.slots[1]))
   ready(s)
@@ -237,6 +236,7 @@ test('lab keeps fresh oxygen for a single chained combustion even on a full benc
   const s = game({ packs: all })
   const t = s.teams[0]
   arrange(t, ['O2','H2O2','H2O2','C','H2O'])
+  arrange(s.teams[1], ['C','O2'])
   ready(s)
   declare(s, 'lab')
   accept(s)
@@ -272,7 +272,7 @@ test('ammonia only accepts a water shield and silences exactly one assembly if u
     send(s, 0, { type: 'defend', slots: block ? [1] : [] })
     assert.equal(t.hits, 1)
     assert.equal(t.nextSilent, !block)
-    pass(s); pass(s); pass(s)
+    assert.equal(s.phase, 'refill')
     tick(s, s.deadline)
     assert.equal(t.silent, !block)
     assert.equal(t.nextSilent, false)
@@ -286,7 +286,8 @@ test('magnesium bypasses both shield types and respects two uses per game', () =
   const s = game({ packs: ['metal'] })
   s.round = 2
   const t = s.teams[3], d = s.teams[0]
-  arrange(t, REACTIONS.metal.inputs)
+  arrange(t, [...REACTIONS.metal.inputs,'C'])
+  arrange(s.teams[2], ['C','O2'])
   arrange(d, ['CO2','H2O'])
   d.stars = 5
   t.metalUsed = 2
@@ -308,6 +309,9 @@ test('timers, automatic review and defense, endgame discovery tiebreak, joint wi
   const s = game({ rounds: 5 })
   s.round = 5
   s.teams.forEach(t => { t.stars = 9 })
+  s.teams[2].stars = 11
+  s.teams[3].stars = 11
+  s.teams[3].first.push('methane')
   arrange(s.teams[0], ['C','O2'])
   arrange(s.teams[1], ['CO2'])
   assert.equal(tick(s, 59999), false)
@@ -321,10 +325,6 @@ test('timers, automatic review and defense, endgame discovery tiebreak, joint wi
   assert.equal(s.deadline, 83000)
   tick(s, 83000)
   assert.equal(s.teams[1].stars, 8)
-  s.teams[2].stars = 11
-  s.teams[3].stars = 11
-  s.teams[3].first.push('methane')
-  tick(s, 1e6)
   assert.equal(s.phase, 'end')
   assert.equal(s.deadline, null)
   assert.deepEqual(s.winners, [0,3])
@@ -339,7 +339,7 @@ test('timers, automatic review and defense, endgame discovery tiebreak, joint wi
 test('deck exhaustion shuffles the discard pile and stops if both are empty', () => {
   const s = game()
   ready(s)
-  for (let i=0; i<4; i++) pass(s)
+  assert.equal(s.phase, 'refill')
   const t = s.teams[1]
   t.deck = []
   t.discard = ['O']
@@ -348,4 +348,154 @@ test('deck exhaustion shuffles the discard pile and stops if both are empty', ()
   assert.equal(t.hands[0].length, 4)
   assert.equal(t.hands[0][3], 'O')
   assert.equal(t.deck.length + t.discard.length, 0)
+})
+
+test('valid duplicate material is consumed regardless of its position on the bench', () => {
+  for (const badIndex of [0,1]) {
+    const s = game()
+    const t = s.teams[0]
+    arrange(t, ['C','C','O2'], ['H'])
+    const bad = t.slots[badIndex]
+    ;[bad.atoms[0], t.hands[0][0]] = [t.hands[0][0], bad.atoms[0]]
+    ready(s)
+    declare(s, 'carbon')
+    assert.deepEqual(s.pending.slots, [1 - badIndex, 2])
+    accept(s)
+    assert.equal(t.stars, 2)
+    assert.equal(t.slots[badIndex], null)
+    assert.equal(t.slots[1 - badIndex].mol, 'CO2')
+    checkStock(s)
+  }
+})
+
+test('a correct equation and a malformed reactant are judged independently', () => {
+  const s = game()
+  arrange(s.teams[0], ['C'], ['OH'])
+  for (let n = 0; n < 2; n++) send(s, 0, { type: 'play', mol: 'O2', slot: 1, hand: 0 }, 0)
+  s.teams[1].stars = 2
+  ready(s)
+  declare(s, 'carbon')
+  send(s, 1, { type: 'challenge' })
+  assert.equal(s.teams[1].stars, 1)
+  assert.equal(s.phase, 'review')
+  send(s, 2, { type: 'challenge', slot: 1 })
+  assert.equal(s.teams[2].stars, 1)
+  assert.equal(s.teams[0].stars, 0)
+  assert.equal(s.phase, 'refill')
+  checkStock(s)
+})
+
+test('bad reactants still fail automatically if no watcher spots them', () => {
+  const s = game()
+  arrange(s.teams[0], ['O2'], ['H'])
+  send(s, 0, { type: 'play', mol: 'C', slot: 1, hand: 0 }, 0)
+  ready(s)
+  declare(s, 'carbon')
+  accept(s)
+  assert.equal(s.teams[0].stars, 0)
+  assert.equal(s.teams[0].slots[1], null)
+  assert.equal(s.teams[0].slots[0].mol, 'O2')
+  checkStock(s)
+})
+
+test('a balanced multiple is distinguished from an unbalanced equation', () => {
+  for (const [coeff, balanced] of [[[2,2,2],true], [[2,2,1],false]]) {
+    const s = game()
+    arrange(s.teams[0], ['C','O2','C','O2'])
+    ready(s)
+    declare(s, 'carbon', null, coeff)
+    accept(s)
+    assert.equal(s.teams[0].stars, 0)
+    assert.equal(s.teams[0].slots.filter(validBundle).length, 4)
+    const result = s.log.find(l => l.includes('반응 무효'))
+    assert.equal(result.includes('원자 수는 맞지만'), balanced)
+    assert.equal(result.includes('가장 작은 정수비'), balanced)
+    assert.ok(result.includes('C + O₂ → CO₂'))
+    checkStock(s)
+  }
+})
+
+test('empty turns cost no time and teams with only shields keep their defenses', () => {
+  const s = game()
+  arrange(s.teams[0], ['H2O','CO2'])
+  arrange(s.teams[1], ['O2'])
+  arrange(s.teams[2], ['CH4'])
+  tick(s, 60000)
+  assert.equal(s.phase, 'refill')
+  assert.equal(s.deadline, 90000)
+  assert.equal(s.log.filter(line => line.includes('건너뛰었어요')).length, 4)
+  assert.deepEqual(shieldSlots(s.teams[0], 'carbon'), [0,1])
+  tick(s, 90000)
+  assert.equal(s.round, 2)
+  assert.equal(s.phase, 'assembly')
+  checkStock(s)
+})
+
+test('auto-pass looks only at labels, permits short coefficients, and respects metal caps', () => {
+  const s = game({ packs: all })
+  arrange(s.teams[0], ['Mg','Mg','O2'])
+  s.teams[0].metalUsed = 2
+  arrange(s.teams[1], ['H2','O2'])
+  arrange(s.teams[2], ['Mg','O2'])
+  arrange(s.teams[3], ['H2O2'])
+  tick(s, 60000)
+  assert.equal(s.active, 1)
+  assert.equal(s.deadline, 95000)
+  declare(s, 'hydrogen', null, [1,1,1])
+  assert.equal(s.phase, 'review')
+  send(s, 0, { type: 'challenge' })
+  assert.equal(s.teams[0].stars, 1)
+  assert.equal(s.active, 2)
+  pass(s)
+  assert.equal(s.active, 3)
+  pass(s)
+  assert.equal(s.phase, 'refill')
+  checkStock(s)
+})
+
+test('lab without a fuel passes its extra turn, keeping the oxygen and products', () => {
+  const s = game({ packs: all })
+  arrange(s.teams[0], ['H2O2','H2O2','N2'])
+  arrange(s.teams[2], ['C','O2'])
+  ready(s)
+  declare(s, 'lab')
+  accept(s)
+  assert.equal(s.active, 2)
+  assert.equal(s.chain, false)
+  assert.equal(s.chainSlot, -1)
+  assert.equal(s.teams[0].stars, 3)
+  assert.equal(s.teams[0].slots.filter(x => x?.hot).length, 3)
+  assert.deepEqual(shieldSlots(s.teams[0], 'carbon'), [])
+  assert.ok(s.log.some(l => l.includes('연속 반응을 건너뛰었어요')))
+  pass(s)
+  assert.equal(s.phase, 'refill')
+  assert.equal(shieldSlots(s.teams[0], 'carbon').length, 2)
+  checkStock(s)
+})
+
+test('atom totals distinguish whole groups from subscripts in the review exercise', () => {
+  assert.deepEqual(atomTotals('hydrogen', [1,1,1]), [{H:2,O:2},{H:2,O:1}])
+  assert.deepEqual(atomTotals('methane', [1,2,1,2]), [{C:1,H:4,O:4},{C:1,O:4,H:4}])
+  for (const id of Object.keys(REACTIONS)) {
+    const [before,after] = atomTotals(id,coefficients(id))
+    assert.deepEqual(before,after)
+  }
+})
+
+test('mistakes appear only after the match, scoped to the team and teacher', () => {
+  const s=game()
+  arrange(s.teams[0], ['C','O2'])
+  arrange(s.teams[1], ['O2'], ['H'])
+  send(s, 1, {type:'play',mol:'C',slot:1,hand:0},0)
+  ready(s)
+  declare(s,'carbon',null,[1,1,2])
+  accept(s)
+  assert.equal(view(s,0,0).corrections, undefined)
+  assert.equal(view(s,-1,-1).corrections, undefined)
+  tick(s,1e8)
+  assert.equal(s.phase,'end')
+  assert.equal(view(s,-1,-1).corrections.length,2)
+  assert.deepEqual(view(s,0,1).corrections,[{round:1,team:0,reaction:'carbon',coeff:[1,1,2]}])
+  assert.deepEqual(view(s,1,2).corrections,[{round:1,team:1,mol:'C',atoms:['H']}])
+  assert.deepEqual(view(s,2,3).corrections,[])
 })

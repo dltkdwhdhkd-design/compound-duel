@@ -31,8 +31,11 @@ export function useDuel(){
   if(location.search){try{history.replaceState(null,'',location.pathname)}catch{}}
  }
  async function call(op,data={}){
-  const sync=op==='sync',old=current.current,gen=generation.current
+  const sync=op==='sync',old=current.current
   if(guard.current)return false
+  // Ignore previous reconnects, including late errors, once a new session starts.
+  if(!old)generation.current++
+  const gen=generation.current
   if(!sync){guard.current=true;setBusy(true)}
   try{
    const payload={code:old?.code,token:old?.token,stamp:old?.stamp,...data,op}
@@ -48,12 +51,26 @@ export function useDuel(){
     return false
    }
    if(op==='leave'){home();return true}
-   if(sync&&current.current&&current.current.version>r.version)return false
-   if(!sync&&op==='act'&&current.current&&current.current.version>r.version)return true
+   const live=current.current
+   if(live&&(live.code!==r.code||live.token!==r.token))return false
+   if(live&&live.version>r.version)return !sync
    lost(false)
    r.offset=r.now-Date.now()
    if(current.current?.version!==r.version||!sync||!current.current)install(r)
-   if(!old){save({token:r.token,code:r.code,team:r.team});show('')}else if(!!old.game!==!!r.game){show('')}
+   if(!old||old.team!==r.team)save({token:r.token,code:r.code,team:r.team})
+   if(!old){
+    // Keep the QR code available to the join form until entry succeeds.
+    try{
+     const params=new URLSearchParams(location.search)
+     if(params.has('room')||params.has('mode')){
+      params.delete('room');params.delete('mode')
+      const rest=params.toString()
+      history.replaceState(history.state,'',location.pathname+(rest?'?'+rest:'')+(location.hash||''))
+     }
+    }catch{}
+    show('')
+   }else if(!!old.game!==!!r.game)show('')
+   else if(old.team!==r.team&&r.team>=0)message((r.team+1)+'모둠으로 이동했어요.')
    return true
   }catch(e){
    if(gen===generation.current){if(sync&&old)lost(true);else if(sync)message('방에 연결할 수 없어요. 인터넷 연결을 확인하세요.');else message('처리 결과를 받지 못했어요. 경기 화면이나 참가 명단을 확인하세요.')}
@@ -63,10 +80,11 @@ export function useDuel(){
  useEffect(()=>{
   let saved
   try{saved=JSON.parse(sessionStorage.getItem(sessionKey))}catch{}
-  const key=roomCode
+  const key=roomCode,mode=link.get('mode')
+  const restoring=saved&&(mode==='join'?saved.team>=0:saved.team<0)&&globalThis.performance?.getEntriesByType?.('navigation')?.[0]?.type==='reload'
   if(saved)remember(saved)
   if(key&&/^\d{6}$/.test(key)&&key!==saved?.code)openMode('join')
-  else if(['create','join'].includes(link.get('mode')))openMode(link.get('mode'))
+  else if(!key&&['create','join'].includes(mode)&&!restoring)openMode(mode)
   else if(saved)call('sync',saved)
  },[])
  useEffect(()=>{
@@ -126,7 +144,7 @@ export function useDuel(){
  },[solo,freeze,stamp])
  async function send(action,seat){
   const r=current.current
-  if(!r)return false
+  if(!r||r.stamp!==stamp){message('단계가 바뀌었어요. 실험대를 다시 확인하세요.');return false}
   if(!r.solo)return call('act',{action})
   const g=structuredClone(r.game)
   const job=({declare:'captain',pass:'captain',ready:'captain',defend:'defense',challenge:'watch',accept:'watch'})[action.type]
