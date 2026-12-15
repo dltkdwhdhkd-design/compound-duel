@@ -1,4 +1,4 @@
-import {createGame, act, tick, role, MOLECULES, shieldSlots, REACTIONS, coefficients} from '../game/core.mjs'
+import {createGame, act, tick, role, MOLECULES, shieldSlots, shieldLimit, REACTIONS, coefficients} from '../game/core.mjs'
 
 // Hold the clock steady for each exercise. Use real turns, scoring and effects
 // without a network session or changes to a class game.
@@ -38,6 +38,11 @@ export function scenario(step, variant = 0) {
       bundle(me,1,'CO2')
       bundle(me,2,'H2O')
       me.slots[2].hot = true
+      if(variant===1) {
+        // Let team 2 attack before team 1 takes its turn and clears bad bundles.
+        other.stars=me.stars
+        bundle(me,3,'CO2',['C','H','O'])
+      }
     }
   }
   tick(g,start)
@@ -59,7 +64,7 @@ export function settle(original,action) {
   }
   if(g.phase==='defense') {
     const {target,reaction} = g.pending
-    const slots = shieldSlots(g.teams[target],reaction).slice(0,REACTIONS[reaction].power)
+    const slots = shieldSlots(g.teams[target],reaction).slice(0,shieldLimit(reaction))
     turn(g,target,{type:'defend',slots})
   }
   return g

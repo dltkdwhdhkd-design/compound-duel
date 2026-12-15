@@ -25,7 +25,11 @@ export function animate(node,keys,time,delay=0,ease='ease-out'){
 }
 function scene(layer){
  const jobs=new Set()
- let alive=true
+ let alive=true,prompt=null
+ function hidePrompt(){
+  prompt?.label?.remove()
+  prompt=null
+ }
  function later(fn,ms){
   const id=setTimeout(()=>{jobs.delete(id);if(alive&& !document.hidden)fn()},ms)
   jobs.add(id)
@@ -41,13 +45,12 @@ function scene(layer){
   const node=draw('div',cls,x,y)
   Object.assign(node.style,style)
   node.textContent=text
-  if(!node.animate){setTimeout(()=>node.remove(),duration);return}
+  if(!node.animate){setTimeout(()=>node.remove(),duration);return node}
   const a=node.animate(frames,{duration,easing:'linear',fill:'both'})
   a.onfinish=a.oncancel=()=>node.remove()
+  return node
  }
  function label(pos,text,color,small=false){
-  const w=small?100:Math.min(184,innerWidth-10)
-  const x=Math.max(w/2,Math.min(innerWidth-w/2,pos.x))
   const y=Math.min(innerHeight-30,Math.max(35,pos.y+pos.h*.46))
   const frames=gentle()?[{opacity:1},{opacity:1,offset:.8},{opacity:0}]:[
    {transform:'translate(-50%,12px) scale(.44)',opacity:0},
@@ -55,7 +58,10 @@ function scene(layer){
    {transform:'translate(-50%,-10px) scale(1)',offset:.25},
    {transform:'translate(-50%,-18px) scale(1)',opacity:1,offset:.76},
    {transform:'translate(-50%,-34px) scale(.95)',opacity:0}]
-  sprite('fxText'+(small?' fxSmall':''),x,y,frames,small?980:1410,{color},text)
+  const node=sprite('fxText'+(small?' fxSmall':''),pos.x,y,frames,small?980:1410,{color},text)
+  const edge=Math.min(innerWidth/2,node.offsetWidth*.58+4)
+  node.style.left=Math.max(edge,Math.min(innerWidth-edge,pos.x))+'px'
+  return node
  }
  function burst(p,colors,power=1,ring=true){
   if(gentle())return
@@ -102,7 +108,7 @@ function scene(layer){
   if(e.victim)rim(tint[0])
   burst(dst,tint,e.power)
   if(full||partial){
-   if(!gentle())sprite('fxGuard',dst.x,dst.y,[{transform:'scale(.32)',opacity:0},{transform:'scale(1.24)',opacity:1,offset:.21},{transform:'scale(.95)',opacity:.92,offset:.6},{transform:'scale(1.1)',opacity:0}],540)
+   if(full&&!gentle())sprite('fxGuard',dst.x,dst.y,[{transform:'scale(.32)',opacity:0},{transform:'scale(1.24)',opacity:1,offset:.21},{transform:'scale(.95)',opacity:.92,offset:.6},{transform:'scale(1.1)',opacity:0}],540)
    animate(dst.node,[{boxShadow:'0 0 0 3px #a6ffff, inset 0 0 44px #4cffe3'},{boxShadow:'0 0 0 0 transparent'}],620)
   }
   if(!full){
@@ -113,8 +119,7 @@ function scene(layer){
    animate(dst.node?.querySelector('.flask'),[{filter:'brightness(2)'},{filter:'brightness(1)'}],460)
   }
   const prefix=e.victim?'우리 모둠':(e.target+1)+'모둠'
-  const result=full?'완전 방어':e.silenced?'대화 금지':e.loss?'별 −'+e.loss:'별 손실 없음'
-  label(dst,prefix+' '+result,full?'#71ffe8':e.silenced?'#cdff6d':'#ffb5a8')
+  label(dst,prefix+' '+e.result,full?'#71ffe8':e.silenced?'#cdff6d':'#ffb5a8')
  }
  function play(e,fx,r){
   if(e.kind==='place'||e.kind==='discard'){
@@ -128,7 +133,7 @@ function scene(layer){
     animate(place.node,[{transform:'scale(1)'},{transform:'scale(.94)'},{transform:'scale(1.04)'},{transform:'scale(1)'}],310)
     if(e.kind==='discard')return
     burst(place,e.locked?gold:mint,1,false)
-    if(e.locked)label(place,'묶음 완성','#ffe376',true)
+    if(e.locked)label(place,'카드 채움','#ffe376',true)
     else if(!self)label(place,e.atom+' +1','#c1ffff',true)
    },delay)
    return
@@ -154,11 +159,14 @@ function scene(layer){
   if(attack){
    const dst=marker(e.target)
    arc(src,dst,tint,e.power)
-   if(e.defending){
+   if(e.defending&&r.game.phase==='defense'&&r.game.active===e.team&&r.game.pending?.target===e.target){
+    const turn={}
+    prompt=turn
     later(()=>{
+     if(prompt!==turn)return
      burst(dst,tint,1,false)
      if(e.victim)rim('#ef5a2c')
-     label(dst,e.victim?'방어 준비!':(e.target+1)+'모둠 방어 차례','#ffdb85')
+     turn.label=label(dst,e.victim?'방어 준비!':(e.target+1)+'모둠 방어 차례','#ffdb85')
     },370)
    }
   }
@@ -173,7 +181,7 @@ function scene(layer){
    sprite('fxBit',x,-16,[{opacity:0},{opacity:1,offset:.16},{opacity:1,offset:.72},{opacity:0,transform:'translate('+Math.round(Math.random()*120-60)+'px,'+y+'px) rotate(600deg)'}],1300+Math.random()*1300,{background:c,width:'7px',height:'11px'})
   }
  }
- return {play,win,later,clear(){alive=false;for(const job of jobs)clearTimeout(job);layer.replaceChildren()}}
+ return {play,win,later,hidePrompt,clear(){alive=false;for(const job of jobs)clearTimeout(job);layer.replaceChildren()}}
 }
 export function DuelFX({r,fx}){
  const host=useRef(null),stage=useRef(null),g=r.game
@@ -187,6 +195,7 @@ export function DuelFX({r,fx}){
  useEffect(()=>{
   const last=prior.current,id=g.eventId||0,sc=stage.current
   prior.current={id,stamp:r.stamp,phase:g.phase,round:g.round}
+  if(g.phase!=='defense'||last.stamp!==r.stamp)sc.hidePrompt()
   if(document.hidden||id<last.id)return
   const fresh=cues(g.events||[],last.id,r.team)
   const action=fresh.some(e=>e.kind!=='place'&&e.kind!=='discard')

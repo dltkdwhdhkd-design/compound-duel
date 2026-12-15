@@ -178,7 +178,7 @@ input::placeholder{color:#a2a7ce}
 .gameStatus b{color:#87fce9}
 .clock{display:flex;align-items:center;color:var(--gold);gap:5px;font-weight:700}
 .clock strong{font-size:1.35rem;min-width:1.4em;text-align:right}.clock.urgent{color:#ff929d}
-.summary{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.summary{container-type:inline-size;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
 .score.panel{background:#181646f7;position:relative;padding:11px 18px 12px;border-color:#514c8a;display:grid;grid-template-columns:1fr auto;align-items:center;gap:5px;overflow:hidden;text-align:left}
 .score:before{content:'';position:absolute;background:var(--team);width:5px;height:100%;inset:0 auto 0 0}
 .score.live{border-color:var(--team);background:#302e69}
@@ -580,3 +580,51 @@ aside .repack .between{font-size:.87rem}
  .lessonResult .actions .btn{gap:3px}
 }
 @media(max-width:420px){.lessonTabs button svg{display:none}}
+
+/* A public candidate and a usable defense have different labels, even without color. */
+.guard:not(.confirmed),.tagShield:not(.confirmed){color:#c4d2ff}
+.score .guard{gap:3px;white-space:nowrap;font-size:.86rem}
+.aim .aimHint{color:#c1ccff;font-size:.875rem;line-height:1.6;margin:10px 0 0}
+.aim .targets .choice{column-gap:5px}
+.aim .targets small{white-space:nowrap;font-size:.875rem;gap:3px}
+.aim .targets small svg:nth-child(2){color:#bdceff;margin-left:3px}
+.guardBar,.guardBar b{display:flex;align-items:center;gap:6px}
+.guardBar{justify-content:space-between;margin-top:14px;font-size:.95rem}
+.guardBar b{color:var(--mint)}
+.guardBar span{color:var(--gold)}
+.guardBar+.slots{margin-top:8px}
+.slots:not(.compact) .slot.usable:not(.marked){border-color:#52decc;background:linear-gradient(#294b6d,#193659)}
+.slot.usable.marked .tagShield{color:var(--gold)}
+.slots .slot.faded:disabled{opacity:.62}
+.reviewTips p{margin-top:10px}
+.reviewTips .flex{color:var(--mint)}
+.reviewTips .sub{font-size:.875rem}
+@media(max-width:1160px){
+ .aim .targets .choice>svg{display:none}
+ .aim .targets .choice{grid-template-columns:auto}
+}
+.scoreName,.scoreInfo{white-space:nowrap}
+@container (max-width:1080px){
+ .summary .score{padding:9px 10px;column-gap:6px}
+ .score .scoreName{font-size:1rem;gap:5px}
+ .score .flask{width:36px}
+}
+@container (max-width:890px){
+ .score .flask{display:none}
+ .summary .score{grid-template-columns:minmax(0,1fr) auto;padding:8px}
+ .score .scoreName em{display:none}
+}
+@container (max-width:740px){
+ .score .scoreInfo,.score .guard{font-size:.8rem}
+}
+@media(max-width:680px){
+ .summary .score{grid-template-columns:1fr;grid-template-rows:auto auto auto auto;padding:7px 1px 5px}
+ .score .scoreName{font-size:.82rem}
+ .score .guard{font-size:.8rem;grid-row:3}
+ .score .scoreInfo{font-size:.75rem;grid-row:4}
+ .guardBar{font-size:.875rem}
+}
+@media(max-width:420px){
+ .aim .targets small{font-size:.81rem}
+ .slot .tagShield,.slot .doneTag{font-size:.75rem;letter-spacing:-.035em}
+}

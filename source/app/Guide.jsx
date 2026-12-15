@@ -44,7 +44,8 @@ function Tutorial(){
  <h3>반응과 검산</h3><p>별이 적은 모둠부터 반응해요. 동점이면 홀수 라운드엔 모둠 번호 순서, 짝수에는 역순이에요. 대장이 실험대 재료로 반응 하나를 고르고 계수를 가장 작은 정수비로 맞춰 소리 내어 읽으세요. 필요한 재료 종류가 없어 선언할 수 없으면 차례가 자동으로 넘어가요. 첫 라운드는 공격 없이 별만 얻어요.</p>
  <p>감시 담당은 계수가 틀리면 ‘반응식 이의 제기’를 누르세요. 묶음의 원자 카드가 틀리면 그 칸을 먼저 누르고 이의를 제기하세요. 맞는 이의 제기는 별 +1과 반응 무효, 틀린 지적은 별 −1이에요. 틀린 반응은 이의가 없어도 무효예요.</p>
  <h3>공격과 방어</h3><p>성공하면 화력만큼 별을 얻고, 종류별 첫 성공은 별을 1개 더 얻어요. 2라운드부터 대장이 반응을 고른 다음 공격할 모둠을 누르고 공격을 선언하세요. 별만 얻으려면 ‘공격 안 함’을 고르세요. 한 모둠은 라운드마다 두 번까지만 공격받아요.</p>
- <p>방어 담당이 물이나 이산화 탄소를 한 묶음 버릴 때마다 화력 1을 막아요. 남은 화력만큼 별을 잃고 0개 아래로 내려가지 않아요. 방금 반응으로 생긴 방패는 다음 라운드부터 써요.</p>
+ <p>점수판의 ‘후보’는 물이나 이산화 탄소로 채운 묶음 수예요. 원자 구성이 맞아야 방패로 쓸 수 있어요. 방금 반응으로 만든 뜨거운 묶음은 다음 라운드부터 쓸 수 있어요.</p>
+ <p>방어 담당은 ‘사용 가능’ 표시가 있는 묶음을 골라요. 한 묶음으로 화력 1을 막고, 남은 화력만큼 별을 잃어요. 별은 0개 아래로 줄지 않아요. 쓸 수 있는 방패가 없으면 바로 공격 결과가 나와요.</p>
  <h3>보충과 승리</h3><p>각자 손패를 한 장까지 버린 뒤 보충해요. 모둠이 3명이면 6장, 4명이면 5장, 5명이면 4장으로 채워요. 덱이 비면 버린 카드를 섞어요. 기록 담당은 별과 최초 성공을 확인하고, 역할은 매 라운드 한 자리씩 돌아가요.</p><p>마지막에 별이 같으면 성공한 반응 종류가 많은 쪽이 이겨요. 그것도 같으면 공동 우승이에요.</p>
  <h3>혼자 연습</h3><p>1모둠의 팀원 네 명을 직접 맡고 AI 세 모둠과 겨뤄요. 손패와 역할은 한 화면에서 모두 다룰 수 있어요. 연습 중 도감이나 도움말을 열면 시계가 멈춰요.</p></>
 }
@@ -52,7 +53,16 @@ export function Modal({title,children,close,wide=false}){
  return <div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}><section role="dialog" aria-modal="true" aria-label={title} className={'panel dialog '+(wide?'wide':'')}>
  <div className="between dialogHead"><h2>{title}</h2><button className="icon" aria-label="닫기" onClick={close}><X/></button></div><div className="dialogBody">{children}</div></section></div>
 }
-export function Guide({type,game,me,close}){
+export function ReviewTips(){
+ return <div className="reviewTips">
+ <b className="flex"><Layers size={19}/>검산 순서</b>
+ <p>각 칸의 원자 카드가 위에 적힌 화학식과 맞는지 살펴보세요.</p>
+ <p>계수와 아래 첨자를 곱해 원자 수를 세고, 반응 전후를 비교하세요. 계수는 가장 작은 정수비인가요?</p>
+ <p className="sub">검산이 끝나면 도감을 다시 볼 수 있어요.</p>
+ </div>
+}
+export function Guide({type,game,me,close,reviewing=false}){
+ if(type!=='log'&&(game?.phase==='review'||reviewing))return <Modal title="검산 중" close={close}><ReviewTips/></Modal>
  return <Modal title={{help:"게임 방법",book:"원자와 반응 도감",log:"경기 기록"}[type]} close={close} wide>
  {type==='help'?<Tutorial/>:type==='book'?<Book settings={game?.settings} first={game?.teams[me]?.first}/>:<div className="events">{game.log.slice().reverse().map((l,i)=><p key={i}>{l}</p>)}</div>}
  </Modal>

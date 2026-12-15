@@ -1,16 +1,16 @@
 import {useState,useEffect,useRef} from 'react'
 import {Clock3, Flame, Plus, Shield, ScrollText, Trophy, SkipForward, BookOpen, VolumeX} from 'lucide-react'
-import {MOLECULES as M,REACTIONS as R,role,coefficients,shieldSlots,atomTotals} from '../game/core.mjs'
+import {MOLECULES as M,REACTIONS as R,role,coefficients,shieldCandidates,shieldLimit,defenseResult,atomTotals} from '../game/core.mjs'
+import {guardInfo,reviewMarks} from './guards.mjs'
 import {Star} from './Art'
 import {DuelFX} from './DuelFX'
 import {CardRow,PickRecipe,flyCard,Vial} from './CardTable'
 import {Layers3,Check,Target,ShieldCheck} from 'lucide-react'
-import {team,roles,formula,eq,Atoms,Modal,Book,allowed,uniq} from './Guide'
+import {team,roles,formula,eq,Atoms,Modal,Book,ReviewTips,allowed,uniq} from './Guide'
 const ids=[0,1,2,3]
 const phaseLabel={assembly:'조립',reaction:'반응',review:'검산',defense:'방어',refill:'보충',end:'종료'}
 const sum=a=>a.reduce((x,y)=>x+y,0)
 const slotName=(s,i)=>(i+1)+'번 칸 '+(s?formula(s.mol)+' '+s.atoms.join(' '):'비어 있음')
-const isShield=k=>['H2O','CO2'].includes(k)
 function timeLabel(r){
  if(r.pausedRemaining!=null)return Math.ceil(r.pausedRemaining/1000)
  return Math.ceil(Math.max(0,r.game.deadline-(r.froze||Date.now())-(r.offset||0))/1000)
@@ -28,29 +28,38 @@ function Clock({r,fx}){
  return <div className={'clock '+(n<=10?'urgent':'')}><Clock3 size={20}/><strong>{n}</strong>초
   <div className="clockBar" aria-hidden="true"><i style={{transform:'scaleX('+Math.min(1,n/max)+')'}}/></div></div>
 }
-function Bench({t,pick,mark=[],draft,small=false,fade=[],highlight=false,drop=false}){
+function Bench({t,pick,mark=[],draft,small=false,guard,drop=false,busy=false}){
+ const shields=guard?.slots??shieldCandidates(t)
  return <div className={'slots '+(small?'compact':'')}>{t.slots.map((x,i)=>{
   const plan=draft?.index===i?draft.mol:null
-  const mol=x?.mol||plan
+  const mol=x?.mol||plan,selected=mark.includes(i)
   const Tag=pick?'button':'div'
-  return <Tag key={i} data-drop={drop?i:undefined} data-closed={drop?!!x?.locked:undefined} className={'slot '+(mark.includes(i)?'marked ':'')+(x?.hot?'hot ':'')+(x?'built ':'')+(fade.includes(i)?'faded ':'')+(highlight?'highlight':'')} onClick={pick?()=>pick(i):undefined} aria-label={pick?slotName(x,i):undefined}>
+  const usable=shields.includes(i),defending=guard?.defending
+  const shieldLabel=guard?.confirmed?(defending?(selected?'선택됨':'사용 가능'):'방패'):'방패 후보'
+  const status=x?.hot?(mol==='O2'?'연속':'뜨거움'):usable?shieldLabel:defending?'사용 불가':'카드 채움'
+  return <Tag key={i} data-drop={drop?i:undefined} data-closed={drop?!!x?.locked:undefined}
+   className={'slot '+(selected?'marked ':'')+(x?.hot?'hot ':'')+(x?'built ':'')+(defending?(usable?'usable':'faded'):'')}
+   onClick={pick?()=>pick(i):undefined} disabled={pick&&defending?busy||!usable:undefined}
+   aria-pressed={pick&&defending&&usable?selected:undefined}
+   aria-label={pick?slotName(x,i)+(x?.locked?' · '+status:''):undefined}>
   <span className="slotNum">{i+1}</span>
   {mol?<><strong className="chem">{formula(mol)}</strong><Atoms key={x?.atoms.length??0} atoms={x?x.atoms:[]}/>
-   {x?.hot?<span className="tagHot"><Flame size={15}/>{mol==='O2'?'연속':'뜨거움'}</span>:x?.locked?(isShield(mol)?<span className="tagShield"><Shield size={14}/>방패</span>:<span className="doneTag"><Check size={14}/>완성</span>):<span className="sub">{x?.atoms.length||0}/{M[mol].atoms.length}장</span>}</>:<Plus className="emptyPlus" size={23}/>}</Tag>
+   {x?.hot?<span className="tagHot"><Flame size={15}/>{status}</span>:
+    usable?<span className={'tagShield'+(guard?.confirmed?' confirmed':'')}>{defending&&selected?<Check size={14}/>:<Shield size={14}/>}{status}</span>:
+    x?.locked?<span className="doneTag">{status}</span>:<span className="sub">{x?.atoms.length||0}/{M[mol].atoms.length}장</span>}</>:<Plus className="emptyPlus" size={23}/>}</Tag>
  })}</div>
-}
-function shieldCount(t,id){
- return t.slots.filter(x=>x?.locked&&!x.hot&&(x.mol==='H2O'||(x.mol==='CO2'&&id!=='nitrogen'))).length
 }
 export function Summary({r,inspect}){
  const g=r.game
  return <div className="summary">{g.teams.map((t,i)=>{
   const mine=r.team===i,live=g.active===i,bot=!r.people[i].length,ready=g.phase==='assembly'?t.ready:g.phase==='refill'?t.refilled.every(Boolean):false
-  return <button data-score={i} key={i} onClick={()=>inspect(i)} className={'score panel t'+i+(live?' live':'')+(mine?' mine':'')+(g.phase==='defense'&&g.pending?.target===i?' underAttack':'')} aria-label={team(i)+' 실험대 보기'}>
+  const guard=guardInfo(r,i),count=guard.slots.length
+  const label=guard.defending?'사용 가능':guard.confirmed?'방패':'방패 후보'
+  return <button data-score={i} key={i} onClick={()=>inspect(i)} className={'score panel t'+i+(live?' live':'')+(mine?' mine':'')+(g.phase==='defense'&&g.pending?.target===i?' underAttack':'')} aria-label={team(i)+' 실험대 보기 · 별 '+t.stars+'개 · '+label+' '+count+'개'}>
   <Vial i={i}/><span className="scoreName">{team(i)} <em>{mine?'나':bot?'AI':''}</em></span>
   <b className="points" key={t.stars}><Star size={24}/>{t.stars}</b>
   <span className="scoreInfo">{t.silent?'대화 금지':ready?'준비 완료':live?'반응 중':g.phase==='assembly'?sum(t.played)+'/8장':'피격 '+t.hits+'/2'}</span>
-  <span className="guard"><Shield size={16}/>{shieldCount(t)}</span>
+  <span className={'guard'+(guard.confirmed?' confirmed':'')} title={label+' '+count+'개'}><Shield size={15}/>{guard.defending?'가능 ':guard.confirmed?'':'후보 '}{count}</span>
   </button>
  })}</div>
 }
@@ -66,7 +75,7 @@ export function Inspect({r,i,close}){
  const t=r.game.teams[i]
  return <Modal title={team(i)+' 실험대'} wide close={close}>
  <div className="between inspectTitle"><span className="flex gold"><Star/>{t.stars}개</span><span>피격 {t.hits}/2회</span></div>
- <Bench t={t}/><Members r={r} i={i}/>
+ <Bench t={t} guard={guardInfo(r,i)}/><Members r={r} i={i}/>
  <h3>처음 성공한 반응</h3><p>{t.first.map(id=>R[id].name).join(' · ')||'아직 없어요.'}</p>
  <p>남은 덱 {t.deck.length}장 · 버린 카드 {t.discard.length}장</p>
  </Modal>
@@ -177,17 +186,20 @@ export function ReactPanel({api}){
  <p className="sub">숫자를 눌러 계수를 가장 작은 정수비로 맞추고 식을 읽으세요.</p>
  {attacking?<div className="aim">
  <div className="between"><b className="flex"><Target size={19}/>공격 대상 선택</b>
- <span className="gold">{id==='nitrogen'?'악취 · 물로 방어':id==='metal'?'섬광 · 방어 불가':'화력 '+R[id].power}</span></div>
+ <span className="gold">{id==='nitrogen'?'악취 · 물 1개로 방어':id==='metal'?'섬광 · 화력 '+R[id].power+' · 방어 불가':'화력 '+R[id].power}</span></div>
  <div className="targets" role="group" aria-label="공격 대상">
  {ids.filter(i=>i!==r.team).map(i=>{
-  const other=g.teams[i],blocked=other.hits>=2
-  return <button key={i} className={'choice t'+i+(target===i?' chosen':'')} aria-pressed={target===i} onClick={()=>aim(i)} disabled={blocked||busy}>
+  const other=g.teams[i],blocked=other.hits>=2,candidates=shieldCandidates(other,id).length
+  const info=blocked?'이미 2회 피격':'별 '+other.stars+'개'+(id==='metal'?' · 방어 불가':' · '+(id==='nitrogen'?'물 후보':'방패 후보')+' '+candidates+'개')
+  return <button key={i} aria-label={team(i)+' · '+info} className={'choice t'+i+(target===i?' chosen':'')} aria-pressed={target===i} onClick={()=>aim(i)} disabled={blocked||busy}>
    <Vial i={i}/><b>{team(i)}</b>
-   {blocked?<small>이미 2회 피격</small>:<small><Star size={17}/>{other.stars}{id!=='metal'&&<><Shield size={14}/>{shieldCount(other,id)}</>}</small>}
+   {blocked?<small>이미 2회 피격</small>:<small><Star size={17}/>{other.stars}{id!=='metal'&&<><Shield size={14}/>{id==='nitrogen'?'물 후보':'후보'} {candidates}</>}</small>}
   </button>
  })}
  <button className={'choice '+(target===null?'chosen':'')} aria-pressed={target===null} onClick={()=>aim(null)} disabled={busy}><ShieldCheck size={22}/><b>공격 안 함</b><small>별만 얻기</small></button>
- </div></div>:id==='lab'&&<p className="gold sub">분해 반응은 공격할 수 없어요. 생성된 산소로 연속 반응을 노리세요.</p>}
+ </div>
+ {id!=='metal'&&<p className="aimHint">{id==='nitrogen'?'악취는 별을 깎지 않아요. 물 후보 중 원자 구성이 맞는 묶음만 쓸 수 있어요.':'방패 후보는 물과 이산화 탄소예요. 원자 구성이 맞아야 화력 1을 막아요.'}</p>}
+ </div>:id==='lab'&&<p className="gold sub">분해 반응은 공격할 수 없어요. 생성된 산소로 연속 반응을 노리세요.</p>}
  </>}
  <div className="actions"><button disabled={busy} className="btn" onClick={()=>send({type:'pass'})}>차례 넘기기</button>
  <button disabled={busy||!id||needsTarget} className={'btn '+(attacking&&target!=null?'rose armed':'goldBtn')} onClick={()=>send({type:'declare',reaction:id,coeff,target:attacking?target:null})}>{needsTarget?'대상을 선택하세요':!attacking?'반응 선언':target==null?'공격 없이 선언':team(target)+' 공격 선언'}</button></div></>}
@@ -199,7 +211,7 @@ export function Review({api}){
  const [obj,point]=useState(null)
  return <><h2>{team(g.active)} · {R[p.reaction].name}</h2>
  <div className="bigEq chem">{eq(p.reaction,p.coeff)}</div>
- <Bench t={t} pick={can?i=>{if(t.slots[i])point(i===obj?null:i)}:null} mark={obj!==null?[obj]:p.slots}/>
+ <Bench t={t} pick={can?i=>{if(t.slots[i])point(i===obj?null:i)}:null} mark={obj!==null?[obj]:reviewMarks(g)}/>
  <p className="sub">{p.target==null?'공격 없음':'공격 대상 '+team(p.target)} · 검산 완료 {g.accepted.length}/3</p>
  {can?<><p>{obj!=null?obj+1+'번 칸의 카드가 맞는지 검산하세요. 선택을 해제하려면 같은 칸을 누르세요.':'원자 수와 계수를 확인하세요. 특정 묶음에 이의가 있으면 해당 칸을 누르세요.'}</p>
  <p className="gold sub">이의 인정 시 별 +1, 기각 시 별 −1</p>
@@ -208,26 +220,42 @@ export function Review({api}){
  </>
 }
 export function Defend({api}){
- const {room:r,send,busy}=api,g=r.game,p=g.pending,t=g.teams[p.target],can=p.target===r.team&&(r.solo||role(g,r.team,r.seat)==='defense')
- const [slots,update]=useState([]),usable=shieldSlots(t,p.reaction),stink=p.reaction==='nitrogen',max=stink?1:R[p.reaction].power
- const loss=Math.min(t.stars,max-slots.length),baseLoss=Math.min(t.stars,max)
+ const {room:r,send,busy}=api,g=r.game,p=g.pending,t=g.teams[p.target]
+ const [slots,update]=useState([])
+ const guard=guardInfo(r,p.target),id=p.reaction,stink=id==='nitrogen'
+ const title=<><h2>{team(p.target)} 방어 차례</h2><p className="attack">{team(g.active)}의 {R[id].name} · {stink?'악취':'화력 '+R[id].power}</p></>
+ if(!guard.defending)return <>{title}<Bench t={t}/><p className="waitingText">{team(p.target)} 방어 담당이 방패를 고르고 있어요.</p></>
+ const max=Math.min(shieldLimit(id),guard.slots.length)
+ const selected=slots.filter(i=>guard.slots.includes(i)).slice(0,max)
+ const result=defenseResult(t,id,selected),base=defenseResult(t,id,[])
+ const noChange=g.round===g.settings.rounds?'마지막 라운드라 다음 조립이 없어요.':
+  g.settings.silent||t.nextSilent?'물을 써도 다음 조립 때 대화 금지는 유지돼요.':null
  function pick(i){
-  if(!usable.includes(i))return api.message('이 묶음은 지금 방패로 쓸 수 없어요.')
-  if(slots.includes(i))update(slots.filter(j=>j!==i))
-  else if(slots.length<max)update([...slots,i])
-  else api.message('필요한 만큼 선택했어요.')
+  if(busy||!guard.slots.includes(i))return
+  if(selected.includes(i))update(selected.filter(j=>j!==i))
+  else if(selected.length<max)update([...selected,i])
+  else api.message('최대 '+max+'개까지 쓸 수 있어요. 선택한 방패를 다시 누르면 해제돼요.')
  }
- return <><h2>{team(p.target)} 방어 차례</h2><p className="attack">{team(g.active)}의 {R[p.reaction].name} · {stink?'악취':'화력 '+max}</p>
- <Bench t={t} mark={slots} fade={t.slots.map((_,i)=>i).filter(i=>!usable.includes(i))} pick={can?pick:null}/>
- {can?<><p>{stink?'물 한 묶음을 내지 않으면 다음 조립 때 대화할 수 없어요.':'사용할 방패를 눌러 선택하세요. 방패 하나가 화력 1을 막아요.'}</p>
- {!stink&&<div role="status" className="shieldPreview"><span>방어 안 하면 별 {baseLoss?'−'+baseLoss:'손실 없음'}</span><b className="mint">선택한 방패로 별 {loss?'−'+loss:'손실 없음'}</b>
- {slots.length>0&&loss===baseLoss&&<small>지금 선택한 방패를 써도 잃는 별은 같아요.</small>}</div>}
- <div className="actions"><button className="btn" disabled={busy} onClick={()=>send({type:'defend',slots:[]})}>방어 안 함</button><button className="btn mintBtn" disabled={busy||!slots.length} onClick={()=>send({type:'defend',slots})}>방패 {slots.length}개 사용</button></div></>:<p>방어 담당이 방패를 고르고 있어요.</p>}</>
+ const stars=loss=>loss?'별 −'+loss:'별 손실 없음'
+ return <>{title}
+ <div className="guardBar"><b><ShieldCheck size={18}/>사용 가능 {guard.slots.length}개</b>
+ <span>선택 {selected.length}개 · 최대 {max}개</span></div>
+ <Bench t={t} guard={guard} mark={selected} pick={pick} busy={busy}/>
+ <p>{stink?'물 한 묶음으로 악취를 막아요. 별은 줄지 않아요.':'사용할 방패를 누르세요. 한 묶음으로 화력 1을 막아요.'}</p>
+ <div role="status" className="shieldPreview">
+ {stink?<><b className="mint">{result.silenced?'방어 안 함 · 악취 적중':'물 1개 사용 · 악취 방어'}</b>
+ {noChange?<small>{noChange}</small>:<span>다음 조립 때 대화 {result.silenced?'금지':'가능'}</span>}</>:
+ <><span>방어 안 하면 {stars(base.loss)}</span><b className="mint">방어 {result.blocked} · {stars(result.loss)}</b>
+ <span>남는 별 {t.stars-result.loss}개</span>
+ {selected.length>0&&result.loss===base.loss&&<small>지금 선택한 방패를 써도 잃는 별은 같아요.</small>}</>}
+ </div>
+ <div className="actions"><button className="btn" disabled={busy} onClick={()=>send({type:'defend',slots:[]})}>방어 안 함</button>
+ <button className="btn mintBtn" disabled={busy||!selected.length} onClick={()=>send({type:'defend',slots:selected})}>{stink?'물':'방패'} {selected.length}개 사용</button></div></>
 }
 function Refill({api}){
  const {room:r,send,busy}=api,me=r.team,t=r.game.teams[me],done=!r.solo?t.refilled[r.seat]:t.refilled.every(Boolean)
  const [discards,set]=useState({})
- return <><h2>손패 보충</h2><Bench t={t}/>
+ return <><h2>손패 보충</h2><Bench t={t} guard={guardInfo(r,me)}/>
  {done?<p>다른 모둠의 보충을 기다리고 있어요.</p>:<>
  <p>한 사람당 한 장까지 바꿀 수 있어요. 버릴 카드를 고르거나 그대로 보충하세요.</p>
  <Hands fx={api.fx} r={r} exchange play={(i,j)=>set({...discards,[i]:discards[i]===j?null:j})} selected={discards} busy={busy}/>
@@ -244,7 +272,7 @@ function Host({api}){
  <div className="broadcast">{g.active>=0?<><b>{team(g.active)} {phaseLabel[g.phase]}</b>{p&&<span className="chem">{eq(p.reaction,p.coeff)}</span>}{p?.target!=null&&<span>대상 {team(p.target)}</span>}</>:<b>{g.phase==='assembly'?'모둠별 동시 조립':'손패 보충'} · {g.teams.filter(t=>g.phase==='assembly'?t.ready:t.refilled.every(Boolean)).length}/4 완료</b>}</div>
  <div className="classroom">{g.teams.map((t,i)=><section key={i} className={'classTeam t'+i+(g.active===i?' lit':'')}>
  <div className="between"><b>{team(i)}{!r.people[i].length?' AI':''}</b><span className="sub">{t.silent?'대화 금지':g.phase==='assembly'?sum(t.played)+'/8장':g.phase==='refill'?t.refilled.filter(Boolean).length+'/'+t.hands.length+'명':'최초 성공 '+t.first.length+'종'}</span></div>
- <Bench t={t} small mark={p&&g.active===i&&g.phase==='review'?p.slots:[]}/>
+ <Bench t={t} small guard={guardInfo(r,i)} mark={p&&g.active===i&&g.phase==='review'?reviewMarks(g):[]}/>
  <div className="classNames">{r.people[i].map((n,j)=><span key={j}>{n} · {jobName(g,i,j)}</span>)}</div></section>)}</div>
  <div className="actions"><button className="btn small" onClick={()=>ask(true)}>대기실로</button><button className="btn small azure" disabled={busy} onClick={()=>call('advance')}><SkipForward size={16}/> 현재 단계 마감</button></div>
  {reset&&<Modal title="대기실로 돌아갈까요?" close={()=>ask(false)}><p>모둠과 참가자는 그대로 두고 진행 중인 경기를 초기화해요.</p><div className="actions"><button className="btn" onClick={()=>ask(false)}>취소</button><button className="btn rose" onClick={()=>call('restart')}>경기 초기화</button></div></Modal>}
@@ -323,8 +351,9 @@ export default function Arena({api}){
  <article className="panel work"><section className="stage" key={host?'host':r.stamp}><Board api={api}/></section></article>
  <aside>
  <div className="panel">
+ {g.phase==='review'?<ReviewTips/>:<>
  <div className="between"><b className="flex"><BookOpen size={19}/>반응 도감</b><button className="minor" onClick={()=>show('book')}>전체 보기</button></div>
- <Book compact settings={g.settings} first={g.teams[me]?.first}/><p className="sub">종류별 첫 성공은 보너스 별 +1</p>
+ <Book compact settings={g.settings} first={g.teams[me]?.first}/><p className="sub">종류별 첫 성공은 보너스 별 +1</p></>}
  </div>
  <div className="panel feed"><div className="between"><b className="flex"><ScrollText size={19}/>경기 기록</b><button className="minor" onClick={()=>show('log')}>전체 보기</button></div>
  <div className="news" key={g.log.length} aria-live="polite">{g.log.slice(-4).reverse().map((l,i)=><p key={i}>{l}</p>)}</div>

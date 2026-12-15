@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {scenario,settle,passed} from '../app/lesson.mjs'
-import {shieldSlots} from '../game/core.mjs'
+import {shieldCandidates,shieldSlots} from '../game/core.mjs'
 
 function verifyStock(g) {
   for (const t of g.teams) {
@@ -39,7 +39,9 @@ test('practice defense handles full block, partial block and direct hit in both 
   for(const variant of [0,1]) {
     const g = scenario(1,variant)
     assert.equal(g.phase,'defense')
+    assert.deepEqual(shieldCandidates(g.teams[0],g.pending.reaction),variant?[0,1,3]:[0,1])
     assert.deepEqual(shieldSlots(g.teams[0],g.pending.reaction),[0,1])
+    if (variant) assert.throws(()=>settle(g,{type:'defend',slots:[3]}),/방패/)
     assert.throws(()=>settle(g,{type:'defend',slots:[2]}),/방패/)
     for(const slots of [[0,1],[1],[]]){
       const after = settle(g,{type:'defend',slots})

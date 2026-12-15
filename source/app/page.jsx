@@ -105,6 +105,7 @@ function Toolbar({api,sound,setSound}){
 export default function Game(){
  const api=useDuel(),{modal,show,room:r}=api,g=r?.game
  const [sound,setSound]=useState(true),[training,learn]=useState(false)
+ const [lessonReview,setLessonReview]=useState(false)
  const fx=useMemo(createSound,[])
  const pref=()=>projectKey(location.pathname)+':volume'
  useEffect(()=>{
@@ -133,9 +134,9 @@ export default function Game(){
   onClickCapture={e=>{fx.unlock();if(e.target.closest('button:not(.tableCard):not([aria-label^="효과음"])'))fx.play('click')}}>
  <div className="lab" aria-hidden="true"/>
  <Toolbar api={controls} sound={sound} setSound={volume}/>
- {training?<Training api={controls} exit={exitLesson}/>:!r?<Splash api={controls}/>:!g?<Lobby api={controls}/>:<Arena api={controls}/>}
+ {training?<Training api={controls} exit={exitLesson} onReview={setLessonReview}/>:!r?<Splash api={controls}/>:!g?<Lobby api={controls}/>:<Arena api={controls}/>}
  {r?.paused&&<div className="overlay pauseLayer"><div className="panel pauseCard"><Pause size={36}/><h2>일시 정지</h2>{r.solo||host?<div className="actions"><button className="btn" onClick={()=>show('exit')}>나가기</button><button className="btn goldBtn" onClick={api.pause}>계속하기</button></div>:<p>선생님이 다시 시작할 때까지 기다려 주세요.</p>}</div></div>}
- {['help','log','book'].includes(modal)&&<Guide type={modal} game={g} me={r?.team} close={()=>show('')}/>}
+ {['help','log','book'].includes(modal)&&<Guide type={modal} reviewing={training&&lessonReview} game={g} me={r?.team} close={()=>show('')}/>}
  {['solo','create'].includes(modal)&&<Setup mode={modal} api={api}/>}
  {modal==='join'&&<Join api={api}/>}
  {modal==='exit'&&r&&<Modal title={!g&&host?'방을 닫을까요?':'첫 화면으로 돌아갈까요?'} close={()=>show('')}><p>{r.solo?'진행 중인 연습 기록은 사라져요.':!g?host?'참가자도 모두 대기실에서 나가게 됩니다.':'현재 모둠에서 나가게 됩니다.':g.phase==='end'?'같은 탭에서 다시 연결하면 다음 경기에도 참여할 수 있어요.':'경기는 계속됩니다. 같은 탭의 첫 화면에서 다시 연결할 수 있어요.'}</p><div className="actions"><button className="btn" onClick={()=>show('')}>취소</button><button className="btn rose" onClick={()=>!g?api.call('leave'):api.home(!r.solo)}>{!g&&host?'방 닫기':'나가기'}</button></div></Modal>}

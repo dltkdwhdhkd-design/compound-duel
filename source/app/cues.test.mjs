@@ -33,3 +33,35 @@ test('defense prompt is only shown when there is still a decision to make',()=>{
  assert.equal(batch[1].loss,1)
  assert.equal(pending.defending,true)
 })
+
+test('impact labels use actual star loss and distinguish a partial block from a full one',()=>{
+ for(const [blocked,loss,result,sound] of [
+  [0,0,'별 손실 없음','hit'],
+  [0,1,'별 −1','hit'],
+  [1,0,'방어 1 · 별 손실 없음','guard'],
+  [1,1,'방어 1 · 별 −1','guard'],
+  [2,0,'완전 방어','block']
+ ]){
+  const [impact]=cues([{...b,blocked,loss}],1,0)
+  assert.equal(impact.result,result)
+  assert.equal(impact.sound,sound)
+  assert.equal(impact.kind,blocked===2?'block':'hit')
+ }
+})
+
+test('special attacks show water, odor or flash results, never ordinary shield damage',()=>{
+ for(const [reaction,blocked,loss,silenced,result,sound] of [
+  ['nitrogen',1,0,false,'물로 악취 방어','block'],
+  ['nitrogen',0,0,true,'악취 적중','hit'],
+  ['metal',0,1,false,'섬광 · 별 −1','hit'],
+  ['metal',0,0,false,'섬광 · 별 손실 없음','hit']
+ ]){
+  const events=[{...a,reaction,defending:!!blocked},{...b,reaction,blocked,loss,silenced}]
+  const [launch,impact]=cues(events,0,0)
+  assert.equal(launch.defending,false)
+  assert.equal(impact.result,result)
+  assert.equal(impact.sound,sound)
+  assert.equal(impact.delay,390)
+  assert.equal(cues(events,1,2)[0].result,result)
+ }
+})

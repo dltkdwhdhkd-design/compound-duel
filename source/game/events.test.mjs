@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { act, coefficients, createGame, MOLECULES, REACTIONS, role, tick, view } from './core.mjs'
+import { act, coefficients, createGame, defenseResult, MOLECULES, REACTIONS, role, shieldCandidates, shieldLimit, shieldSlots, tick, view } from './core.mjs'
 
-function setup(reaction, {shields=[], stars=4, target=1, round=2, first=true, coeff=coefficients(reaction)}={}) {
+function setup(reaction, {shields=[], prepare, stars=4, target=1, round=2, first=true, coeff=coefficients(reaction)}={}) {
   const game = createGame({packs:['lab','metal','nitrogen']}, 0)
   game.round = round
   const [attacker, defender] = game.teams
@@ -11,6 +11,7 @@ function setup(reaction, {shields=[], stars=4, target=1, round=2, first=true, co
   })
   fill(attacker, REACTIONS[reaction].inputs)
   fill(defender, shields)
+  prepare?.(defender)
   if (!first) attacker.first.push(reaction)
   defender.stars = stars
   tick(game,game.deadline)
@@ -107,6 +108,79 @@ test('defense separates initial launch from partial, full or timeout impact',()=
     if (shields) issue(g,1,'defense',{type:'defend',slots:[0,1].slice(0,shields)})
     else tick(g,g.deadline)
     assert.deepEqual(g.events[1],{id:2,type:'impact',round:2,team:0,reaction:'hydrogen',power:2,target:1,blocked:shields,loss:2-shields,silenced:false})
+  }
+})
+
+test('public candidates ignore atom correctness until defense, including on the review snapshot',()=>{
+  const g=setup('methane',{shields:['H2O','CO2','CO2','H2O','H2O'],stars:1,prepare(t){
+    t.slots[0].atoms=['H','O','O']
+    t.slots[1].atoms=['C','H','O']
+    t.slots[2].atoms=['O','C','O']
+    t.slots[3].hot=true
+    t.slots[4].locked=false
+    t.slots[4].atoms.pop()
+    assert.deepEqual(shieldCandidates(t),[0,1,2])
+    assert.deepEqual(shieldCandidates(t,'nitrogen'),[0])
+  }})
+  assert.equal(g.phase,'review')
+  const defender=view(g,0,1).teams[1]
+  assert.deepEqual(shieldCandidates(defender,'methane'),[0,1,2])
+  assert.deepEqual(shieldSlots(defender,'methane'),[2])
+  assert.deepEqual(shieldSlots(defender,'nitrogen'),[])
+  for(const id of ['lab','metal']){
+    assert.deepEqual(shieldCandidates(defender,id),[])
+    assert.deepEqual(shieldSlots(defender,id),[])
+    assert.equal(shieldLimit(id),0)
+  }
+  tick(g,g.deadline)
+  assert.equal(g.phase,'defense')
+  const before=structuredClone(g)
+  for(const slots of [[0],[1],[3],[2,2],[2,1]]){
+    assert.throws(()=>issue(g,1,'defense',{type:'defend',slots}),/방패/)
+    assert.deepEqual(g,before)
+  }
+  const preview=defenseResult(g.teams[1],'methane',[2])
+  assert.deepEqual(preview,{power:3,blocked:1,loss:1,silenced:false})
+  assert.deepEqual(g,before)
+  issue(g,1,'defense',{type:'defend',slots:[2]})
+  assert.equal(g.teams[1].stars,0)
+  assert.deepEqual(g.events[1],{id:2,type:'impact',round:2,team:0,reaction:'methane',target:1,...preview})
+})
+
+test('malformed shields alone never open a defense turn or reduce the impact',()=>{
+  for(const reaction of ['hydrogen','nitrogen']){
+    const g=setup(reaction,{shields:['H2O','CO2'],prepare(t){
+      t.slots[0].atoms=['O','O','H']
+      t.slots[1].atoms=['C','C','O']
+    }})
+    assert.equal(shieldCandidates(g.teams[1],reaction).length,reaction==='nitrogen'?1:2)
+    tick(g,g.deadline)
+    assert.equal(g.phase,'refill')
+    assert.equal(g.events[0].defending,false)
+    assert.equal(g.teams[1].hits,1)
+    assert.equal(g.teams[1].stars,reaction==='nitrogen'?4:2)
+    assert.equal(g.teams[1].nextSilent,reaction==='nitrogen')
+    assert.deepEqual(g.events.map(e=>e.type),['reaction','impact'])
+    assert.equal(g.events[1].blocked,0)
+  }
+})
+
+test('inventory size and per-attack limits are distinct for normal and special reactions',()=>{
+  for(const reaction of ['carbon','nitrogen']){
+    const g=setup(reaction,{shields:['H2O','CO2','H2O']})
+    const t=g.teams[1]
+    assert.deepEqual(shieldSlots(t,reaction),reaction==='carbon'?[0,1,2]:[0,2])
+    assert.equal(shieldLimit(reaction),1)
+    tick(g,g.deadline)
+    const before=structuredClone(g)
+    assert.throws(()=>issue(g,1,'defense',{type:'defend',slots:[0,2]}),/방패/)
+    assert.deepEqual(g,before)
+    issue(g,1,'defense',{type:'defend',slots:[2]})
+    assert.equal(t.slots[2],null)
+    assert.deepEqual(shieldSlots(t,'carbon'),[0,1])
+    assert.equal(g.events[1].blocked,1)
+    assert.equal(g.events[1].loss,0)
+    assert.equal(g.events[1].silenced,false)
   }
 })
 

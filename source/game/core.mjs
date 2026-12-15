@@ -60,11 +60,32 @@ export function validBundle(slot) {
     unique(correct).every(atom => count(slot.atoms, atom) === count(correct, atom))
 }
 
-export function shieldSlots(team, id) {
+// Public information only. A full bundle can still be challenged during review.
+export function shieldCandidates(team, id) {
   if (id === 'metal' || id === 'lab') return []
   return team.slots.flatMap((slot, index) =>
-    validBundle(slot) && !slot.hot &&
+    slot?.locked && !slot.hot &&
     (slot.mol === 'H2O' || (slot.mol === 'CO2' && id !== 'nitrogen')) ? [index] : [])
+}
+
+export function shieldSlots(team, id) {
+  return shieldCandidates(team, id).filter(i => validBundle(team.slots[i]))
+}
+
+export function shieldLimit(id) {
+  if (id === 'metal' || id === 'lab') return 0
+  return id === 'nitrogen' ? 1 : REACTIONS[id].power
+}
+
+// The preview and the final impact must use the same validated selection.
+export function defenseResult(team, id, indices) {
+  const choices = shieldSlots(team, id)
+  check(Array.isArray(indices) && indices.length <= shieldLimit(id) && unique(indices).length === indices.length &&
+    [...indices].every(i => choices.includes(i)), '사용할 수 있는 방패를 다시 골라 주세요.')
+  const power = REACTIONS[id].power
+  const blocked = indices.length
+  const loss = id === 'nitrogen' || id === 'lab' ? 0 : Math.min(team.stars, power - blocked)
+  return {power, blocked, loss, silenced: id === 'nitrogen' && !blocked}
 }
 
 export function role(s, ti, si) {
@@ -459,27 +480,20 @@ function finishReview(s, now) {
 function defend(s, indices, now) {
   const { reaction: id, target } = s.pending
   const t = s.teams[target]
-  const power = REACTIONS[id].power
-  const max = id === 'nitrogen' ? 1 : power
-  const choices = shieldSlots(t, id)
-  check(Array.isArray(indices) && indices.length <= max && unique(indices).length === indices.length &&
-    [...indices].every(i => choices.includes(i)), '사용할 수 있는 방패를 다시 골라 주세요.')
+  const result = defenseResult(t, id, indices)
   for (const i of indices) removeSlot(t, i)
   const who = teamName(s.active) + ' → ' + teamName(target)
-  const before = t.stars
   if (id === 'nitrogen') {
-    if (!indices.length) t.nextSilent = true
-    s.log.push(who + ' · ' + (indices.length ? '물로 악취 방어' : '악취! 다음 조립 때 대화 금지'))
+    if (result.silenced) t.nextSilent = true
+    s.log.push(who + ' · ' + (!result.silenced ? '물로 악취 방어' :
+      s.round === s.settings.rounds ? '악취! 마지막 라운드라 다음 조립은 없어요.' : '악취! 다음 조립 때 대화 금지'))
   } else {
-    const loss = Math.min(t.stars, power - indices.length)
+    const {power, blocked, loss} = result
     t.stars -= loss
-    const detail = id === 'metal' ? '섬광' : '화력 ' + power + ' · 방어 ' + indices.length
+    const detail = id === 'metal' ? '섬광' : '화력 ' + power + ' · 방어 ' + blocked
     s.log.push(who + ' · ' + detail + (loss ? ' · 별 −' + loss : ' · 별 손실 없음'))
   }
-  emit(s, 'impact', s.active, {
-    reaction: id, power, target, loss: before - t.stars, blocked: indices.length,
-    silenced: id === 'nitrogen' && !indices.length
-  })
+  emit(s, 'impact', s.active, {reaction: id, target, ...result})
   nextTeam(s, now)
 }
 
